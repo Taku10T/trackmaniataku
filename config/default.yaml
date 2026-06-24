@@ -1,0 +1,173 @@
+# Main config for the quick-solid v1 unseen-track agent.
+# Target setup:
+# - TMNF launched through TMInterface 1.4.3
+# - Windowed 1280x960
+# - Taskbar auto-hidden
+# - Normal behind-car camera
+
+window:
+  title_substring: "TmForever"
+  # Client-area crop inside the TMNF window, in relative coordinates.
+  # Keep this broad for v1. Vision crops further inside this frame.
+  crop_left: 0.00
+  crop_top: 0.00
+  crop_right: 1.00
+  crop_bottom: 1.00
+
+runtime:
+  server_name: "TMInterface0"
+  bridge: "keyboard"  # keyboard fallback for devices where TMInterface is unavailable
+  control_hz: 20
+  debug: true
+  debug_window_name: "TMNF Live Agent Debug"
+  debug_window_max_width: 360
+  debug_window_x: 20
+  debug_window_y: 20
+  trace_enabled: true
+  trace_dir: "debug_traces"
+  trace_max_steps: 120
+  keyboard_refocus_interval_steps: 10
+  # SPACE toggles active/pause. ESC emergency stops.
+  start_key: "SPACE"
+  stop_key: "ESC"
+
+vision:
+  # Region of interest inside the game frame.
+  # We ignore most of the sky/HUD and focus on the road ahead.
+  roi_left: 0.06
+  roi_top: 0.28
+  roi_right: 0.94
+  roi_bottom: 0.86
+
+  # Adaptive road mask settings.
+  # The algorithm samples a road-like patch near the bottom-centre of the ROI,
+  # then keeps pixels that look similar, plus generic low-saturation road pixels.
+  seed_x_half_width: 0.12
+  seed_y_top: 0.55
+  seed_y_bottom: 0.70
+  adaptive_sat_tol: 30
+  adaptive_val_tol: 30
+  generic_max_saturation: 50
+  generic_min_value: 90
+  generic_max_value: 255
+
+  # Reject green grass from the road mask (grass is green+saturated, road is grey).
+  # Hue is OpenCV's 0-179 scale. Set reject_green: false to disable.
+  reject_green: true
+  green_hue_lo: 35
+  green_hue_hi: 95
+  green_min_saturation: 45
+  green_min_value: 35
+
+  # Clean up mask.
+  morph_kernel: 5
+  min_component_area_ratio: 0.003
+
+  # Temporal smoothing of decision signals (front clearance, confidence) over N
+  # frames, so one bad frame doesn't make the throttle cut the gas. 1 = off.
+  smooth_frames: 5
+
+  # Pseudo-LIDAR rays in image space.
+  # 20 rays = the genetic agent's observation size (Agent.py input_size).
+  ray_count: 20
+  # Where the ray fan starts, as a fraction of ROI height (1.0 = bottom).
+  # Lower values lift the origin up the road, off the car body. Was 0.85, which
+  # put the forward ray ON the car (front_clearance read ~0). 0.70 lifts it onto
+  # the road ahead so front_clearance is meaningful.
+  ray_origin_y: 0.60
+  ray_fov_degrees: 110
+  ray_length_ratio: 0.80
+  ray_step_px: 4
+  ray_fail_patience: 3
+
+controller:
+  # Steering
+  steer_kp: 1.65          # assertive enough to correct before the car reaches a wall
+  steer_kd: 0.06
+  max_steer: 1.0
+  ray_bias: 0.65
+  center_bias: 0.35
+  steer_deadzone: 0.01
+
+  # Conservative speed control. Tune upward only after it survives.
+  max_speed_kmh: 64
+  corner_speed_kmh: 36
+  unsure_speed_kmh: 18
+  stuck_speed_kmh: 5
+  stuck_after_seconds: 1.6
+
+  # Safety thresholds.
+  min_confidence: 0.035
+  low_front_clearance: 0.32
+  medium_front_clearance: 0.48
+  sharp_turn_abs_steer: 0.52
+
+  # Recovery: no auto-respawn. It tries to reverse/steer out until you intervene.
+  recovery_enabled: true
+  recovery_steer: 0.75
+  recovery_alternate_seconds: 1.2
+
+# Settings for the genetic-algorithm trainer (Agent.py + TrackmaniaEnv in tm_env.py).
+# The GA evolves steering only; the RuleController above handles throttle/brake.
+evolution:
+  # Reward shaping (per environment step).
+  speed_weight: 0.00        # staying on track matters more than speed
+  center_weight: 5.0        # x min(ray)    -> reward staying off the walls
+  forward_weight: 3.0       # x front_clearance -> reward clear road ahead
+  progress_weight: 0.04     # x metres moved -> reward actually getting down-track
+  steer_smooth_weight: 0.01 # x steering change -> discourages twitchy wall hits
+  rule_steer_weight: 1.15   # confident road-following assist while the GA is still random
+  agent_steer_weight: 0.20  # GA trim still matters without overpowering the assist
+  steer_rate_limit: 0.45   # max steering change per control step
+  assist_steer_deadzone: 0.00
+  training_max_throttle: 0.62
+  training_min_throttle: 0.34
+  training_uncertain_throttle: 0.20
+  training_pin_throttle: false
+  invert_steering: false   # set true if negative steer turns the car right in-game
+  reverse_recovery_enabled: false
+  reverse_front_clearance_threshold: 0.18
+  reverse_wall_threshold: 0.08
+  reverse_max_speed_kmh: 3.0
+  reverse_after_distance_m: 1.0
+  reverse_after_steps: 80
+  reverse_blocked_patience_steps: 10
+  reverse_no_progress_patience_steps: 35
+  reverse_steps: 45
+  reverse_forward_steps: 18
+  reverse_max_attempts: 2
+  reverse_steer: 0.65
+  reverse_brake_duty: 1.00   # hold reverse during the escape phase
+  wrong_way_enabled: true
+  wrong_way_recovery_enabled: false
+  wrong_way_speed_kmh: 8.0
+  wrong_way_dot_threshold: -0.25
+  wrong_way_patience_steps: 3
+  wrong_way_penalty: 12.0
+  checkpoint_bonus: 50.0    # one-off when a new checkpoint is passed
+  finish_bonus: 500.0       # one-off when the lap finishes
+  crash_penalty: 45.0       # one-off when an episode ends as stuck/off-track
+  offtrack_grass_penalty: 140.0
+  grass_penalty_weight: 3.0
+  offtrack_grass_ratio: 0.22
+  offtrack_grass_min_confidence: 0.020
+  offtrack_grass_patience_steps: 6
+  offtrack_grass_grace_steps: 45
+  wall_touch_threshold: 0.05   # reward penalty starts when clearance falls below this
+  wall_reset_threshold: -1.0   # -1 disables vision-only instant wall resets during training
+  wall_danger_threshold: 0.28  # start penalising risky wall proximity before impact
+  wall_danger_step_penalty_scale: 0.20
+  wall_touch_grace_steps: 8
+  wall_touch_forward_angle: 35
+
+  # Episode termination.
+  max_steps: 600            # hard cap on steps per generation (also in Agent.py)
+  offtrack_confidence_patience: 20  # steps below min_confidence before ending
+  stuck_vision_patience_s: -1.0
+  respawn_wait_s: 4.0       # time to wait after respawn for the countdown
+  reset_neutral_wait_s: 0.25 # release all inputs before requesting a new run
+
+  # Throttle during training. true = pin the gas on so the car keeps moving and
+  # the GA can learn steering (recommended for training). false = use the
+  # conservative rule-based throttle (better for a careful finishing run).
+  training_throttle: true
